@@ -1,13 +1,17 @@
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import CurrentUser, DbSession, TvMaze
+from app.api.deps import CurrentSession, CurrentUser, DbSession, TvMaze
+from app.core.errors import NotFoundError
+from app.repositories import search_results as search_results_repo
 from app.schemas.common import ImdbId, StatusUpdateRequest
+from app.schemas.search import MediaType
 from app.schemas.tvlist import (
     EpisodeOut,
     TvListAddRequest,
     TvListEntryOut,
     TvListOut,
     TvProgressRequest,
+    TvShowData,
 )
 from app.services import lists as list_service
 
@@ -22,10 +26,32 @@ def get_tvlist(user: CurrentUser, db: DbSession) -> TvListOut:
 
 @router.post("/add", response_model=TvListEntryOut, status_code=status.HTTP_201_CREATED)
 def add_to_tvlist(
-    body: TvListAddRequest, user: CurrentUser, db: DbSession, tvmaze: TvMaze
+    body: TvListAddRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    tvmaze: TvMaze,
 ) -> TvListEntryOut:
-    """Add a show from the supplied catalog data to the logged-in user's TV list."""
-    entry = list_service.add_tvshow(db, tvmaze=tvmaze, user=user, request=body)
+    """Add a show found in the current login session's TV search results."""
+    result = search_results_repo.get_for_add(
+        db, session_id=session.session_id, media_type=MediaType.TV, imdb=body.imdb
+    )
+    if result is None or result.tvmaze_id is None:
+        raise NotFoundError("SEARCH_RESULTS_EXPIRED")
+    entry = list_service.add_tvshow(
+        db,
+        tvmaze=tvmaze,
+        user=user,
+        imdb=body.imdb,
+        status=body.status,
+        show_data=TvShowData(
+            imdb=body.imdb,
+            tvmaze_id=result.tvmaze_id,
+            title=result.title,
+            image=result.image,
+            score=result.score,
+        ),
+    )
     return TvListEntryOut.model_validate(entry)
 
 

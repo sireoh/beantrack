@@ -58,10 +58,8 @@ class TvShowData(RequestModel):
 
 
 class TvListAddRequest(RequestModel):
-    show: TvShowData
+    imdb: ImdbId
     status: WatchStatus = WatchStatus.PLANNED
-    # Zero-based index into the separately cached episode list.
-    current_episode: int = Field(default=0, ge=0)
 
 
 class TvProgressRequest(RequestModel):

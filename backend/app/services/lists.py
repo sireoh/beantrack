@@ -2,26 +2,36 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from threading import Lock
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.clients.omdb import OmdbClient, OmdbMovie
+from app.clients.omdb import OmdbClient
 from app.clients.tvmaze import TvMazeClient, TvMazeEpisode
-from app.core.errors import ConflictError, InvalidRequestError, NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.db.types import utcnow
 from app.models import Episode, MovieList, TvList, User, UserMovie, UserTvShow, WatchStatus
 from app.repositories import media as media_repo
 from app.repositories import movielists as movielists_repo
 from app.repositories import tvlists as tvlists_repo
-from app.schemas.movielist import MovieListAddRequest
-from app.schemas.tvlist import TvListAddRequest, TvProgressRequest
+from app.schemas.movielist import MovieData
+from app.schemas.tvlist import TvProgressRequest, TvShowData
 
 TV_DUPLICATE = "Show is already in your TV list"
 MOVIE_DUPLICATE = "Movie is already in your movie list"
 TV_NOT_FOUND = "Show is not in your TV list"
 MOVIE_NOT_FOUND = "Movie is not in your movie list"
+
+_ingestion_locks_guard = Lock()
+_ingestion_locks: dict[tuple[str, str], Lock] = {}
+
+
+def _ingestion_lock(kind: str, imdb: str) -> Lock:
+    key = (kind, imdb)
+    with _ingestion_locks_guard:
+        return _ingestion_locks.setdefault(key, Lock())
 
 
 def episode_metadata(episode: Episode) -> dict[str, Any]:
@@ -78,33 +88,60 @@ def get_episodes(db: Session, imdb: str) -> list[Episode]:
 
 
 def add_tvshow(
-    db: Session, *, tvmaze: TvMazeClient, user: User, request: TvListAddRequest
+    db: Session,
+    *,
+    tvmaze: TvMazeClient,
+    user: User,
+    imdb: str,
+    status: WatchStatus,
+    show_data: TvShowData | None = None,
 ) -> UserTvShow:
-    tvlist = user.tvlist
-    if tvlists_repo.get_entry(db, tvlist.tvlist_id, request.show.imdb) is not None:
-        raise ConflictError(TV_DUPLICATE)
+    with _ingestion_lock("tv", imdb):
+        tvlist = user.tvlist
+        if tvlists_repo.get_entry(db, tvlist.tvlist_id, imdb) is not None:
+            raise ConflictError(TV_DUPLICATE)
 
-    # Shared catalog: the first add supplies show metadata, then fetches episodes.
-    show = media_repo.get_tvshow(db, request.show.imdb)
-    if show is None:
-        show = media_repo.insert_tvshow(db, request.show)
-    if not show.episodes:
-        episodes = tvmaze.get_episodes(request.show.tvmaze_id)
-        media_repo.insert_episodes(db, show, episodes)
+        show = media_repo.get_tvshow(db, imdb)
+        if show is None:
+            data = show_data or _tv_data_from_lookup(tvmaze, imdb)
+            episodes = tvmaze.get_episodes(data.tvmaze_id)
+            show = media_repo.insert_tvshow(db, data)
+            media_repo.insert_episodes(db, show, episodes)
+        elif not show.episodes:
+            tvmaze_id = show.tvmaze_id
+            if tvmaze_id is None:
+                data = _tv_data_from_lookup(tvmaze, imdb)
+                tvmaze_id = data.tvmaze_id
+                show.tvmaze_id = tvmaze_id
+            episodes = tvmaze.get_episodes(tvmaze_id)
+            media_repo.insert_episodes(db, show, episodes)
 
-    with _duplicate_is_conflict(db, TV_DUPLICATE):
-        entry = tvlists_repo.add_entry(
-            db,
-            tvlist=tvlist,
-            show=show,
-            status=request.status,
-            current_episode=request.current_episode,
-            now=utcnow(),
-        )
-        if request.status == WatchStatus.COMPLETED:
-            _jump_to_last_episode(entry)
-        db.commit()
-    return entry
+        with _duplicate_is_conflict(db, TV_DUPLICATE):
+            entry = tvlists_repo.add_entry(
+                db,
+                tvlist=tvlist,
+                show=show,
+                status=status,
+                current_episode=0,
+                now=utcnow(),
+            )
+            if status == WatchStatus.COMPLETED:
+                _jump_to_last_episode(entry)
+            db.commit()
+        return entry
+
+
+def _tv_data_from_lookup(tvmaze: TvMazeClient, imdb: str) -> TvShowData:
+    found = tvmaze.lookup_by_imdb(imdb)
+    if found is None or found.tvmaze_id is None:
+        raise NotFoundError("Couldn't find this title on TVmaze")
+    return TvShowData(
+        imdb=imdb,
+        tvmaze_id=found.tvmaze_id,
+        title=found.title,
+        image=found.image,
+        score=found.score,
+    )
 
 
 def update_tv_progress(
@@ -116,7 +153,11 @@ def update_tv_progress(
 
     episode_count = len(entry.show.episodes)
     max_index = max(episode_count - 1, 0)
-    requested = request.set_to if request.set_to is not None else entry.current_episode + request.delta
+    requested = (
+        request.set_to
+        if request.set_to is not None
+        else (entry.current_episode or 0) + (request.delta or 0)
+    )
     current_episode = min(max(requested, 0), max_index)
     metadata: dict[str, Any] = request.current_episode_metadata.model_dump()
     entry.current_episode = current_episode
@@ -164,26 +205,33 @@ def add_movie(
     *,
     omdb: OmdbClient,
     user: User,
-    request: MovieListAddRequest,
-    details: OmdbMovie | None = None,
+    imdb: str,
+    status: WatchStatus,
+    search_data: MovieData | None = None,
 ) -> UserMovie:
-    """Add a movie. Pass `details` when the caller already fetched the movie from OMDb, so
-    its rating isn't fetched a second time (it is only needed for movies new to the catalog)."""
-    movielist = user.movielist
-    if movielists_repo.get_entry(db, movielist.movielist_id, request.movie.imdb) is not None:
-        raise ConflictError(MOVIE_DUPLICATE)
+    """Add a trusted movie row, fetching provider data only on the first catalog insert."""
+    with _ingestion_lock("movie", imdb):
+        movielist = user.movielist
+        if movielists_repo.get_entry(db, movielist.movielist_id, imdb) is not None:
+            raise ConflictError(MOVIE_DUPLICATE)
 
-    movie = media_repo.get_movie(db, request.movie.imdb)
-    if movie is None:
-        score = details.score if details else omdb.get_rating(request.movie.imdb)
-        movie = media_repo.insert_movie(db, request.movie, score=score)
+        movie = media_repo.get_movie(db, imdb)
+        if movie is None:
+            if search_data is None:
+                details = omdb.get_movie(imdb)
+                data = MovieData(imdb=imdb, title=details.title, image=details.image)
+                score = details.score
+            else:
+                data = search_data
+                score = omdb.get_rating(imdb)
+            movie = media_repo.insert_movie(db, data, score=score)
 
-    with _duplicate_is_conflict(db, MOVIE_DUPLICATE):
-        entry = movielists_repo.add_entry(
-            db, movielist=movielist, movie=movie, status=request.status, now=utcnow()
-        )
-        db.commit()
-    return entry
+        with _duplicate_is_conflict(db, MOVIE_DUPLICATE):
+            entry = movielists_repo.add_entry(
+                db, movielist=movielist, movie=movie, status=status, now=utcnow()
+            )
+            db.commit()
+        return entry
 
 
 def delete_movie(db: Session, *, user: User, imdb: str) -> None:

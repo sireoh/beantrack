@@ -115,34 +115,15 @@ def tv_add_payload(
     imdb: str = "tt0903747",
     *,
     status: str | None = None,
-    current_episode: int | None = None,
 ) -> dict[str, Any]:
-    show = TV_SHOWS_BY_IMDB[imdb]
-    payload: dict[str, Any] = {
-        "show": {
-            "imdb": imdb,
-            "tvmaze_id": show["id"],
-            "title": show["name"],
-            "image": (show.get("image") or {}).get("original"),
-            "score": show["rating"]["average"],
-        }
-    }
+    payload: dict[str, Any] = {"imdb": imdb}
     if status is not None:
         payload["status"] = status
-    if current_episode is not None:
-        payload["current_episode"] = current_episode
     return payload
 
 
 def movie_add_payload(imdb: str = "tt0133093", *, status: str | None = None) -> dict[str, Any]:
-    movie = MOVIES_BY_IMDB[imdb]
-    payload: dict[str, Any] = {
-        "movie": {
-            "imdb": imdb,
-            "title": movie["Title"],
-            "image": None if movie["Poster"] == "N/A" else movie["Poster"],
-        }
-    }
+    payload: dict[str, Any] = {"imdb": imdb}
     if status is not None:
         payload["status"] = status
     return payload
@@ -266,6 +247,11 @@ class FakeUpstream:
                 return httpx.Response(404, json={"status_message": "not found"})
             return httpx.Response(200, json={"id": tmdb_id, "imdb_id": TMDB_TV_IMDB[tmdb_id]})
         if match := re.fullmatch(r"/3/movie/(\d+)", path):
+            tmdb_id = int(match.group(1))
+            if tmdb_id not in TMDB_MOVIE_IMDB:
+                return httpx.Response(404, json={"status_message": "not found"})
+            return httpx.Response(200, json={"id": tmdb_id, "imdb_id": TMDB_MOVIE_IMDB[tmdb_id]})
+        if match := re.fullmatch(r"/3/movie/(\d+)/external_ids", path):
             tmdb_id = int(match.group(1))
             if tmdb_id not in TMDB_MOVIE_IMDB:
                 return httpx.Response(404, json={"status_message": "not found"})

@@ -29,17 +29,22 @@ export interface DiscoverStore extends Readable<DiscoverState> {
 	hasMore(): boolean;
 	/** Remember the IMDb id of an item once it has been added, so its card shows "Added". */
 	markAdded(tmdbId: number, imdb: string): void;
+	/** Forget loaded pages and markers for a logout/unauthorized transition. */
+	reset(): void;
 }
 
 function createDiscoverStore(type: MediaType, fetchPage: (page: number) => Promise<DiscoverPage>) {
 	const state = writable<DiscoverState>({ items: [], page: 0, totalPages: null, loading: false });
 	let inFlight: Promise<void> | null = null;
+	let generation = 0;
 
 	function load(page: number): Promise<void> {
+		const requestGeneration = generation;
 		inFlight ??= (async () => {
 			state.update((s) => ({ ...s, loading: true }));
 			try {
 				const result = await fetchPage(page);
+				if (requestGeneration !== generation) return;
 				state.update((s) => {
 					const seen = new Set(s.items.map((item) => item.tmdb_id));
 					const fresh = result.results.filter((item) => !seen.has(item.tmdb_id));
@@ -51,10 +56,12 @@ function createDiscoverStore(type: MediaType, fetchPage: (page: number) => Promi
 					};
 				});
 			} catch (error) {
-				state.update((s) => ({ ...s, loading: false }));
+				if (requestGeneration === generation) {
+					state.update((s) => ({ ...s, loading: false }));
+				}
 				throw error;
 			} finally {
-				inFlight = null;
+				if (requestGeneration === generation) inFlight = null;
 			}
 		})();
 		return inFlight;
@@ -76,6 +83,11 @@ function createDiscoverStore(type: MediaType, fetchPage: (page: number) => Promi
 				...s,
 				items: s.items.map((item) => (item.tmdb_id === tmdbId ? { ...item, imdb } : item))
 			}));
+		},
+		reset() {
+			generation += 1;
+			inFlight = null;
+			state.set({ items: [], page: 0, totalPages: null, loading: false });
 		}
 	};
 	return store;
@@ -86,6 +98,11 @@ export const discoverMovies = createDiscoverStore('movie', api.discoverMovies);
 
 export const discoverStore = (type: MediaType): DiscoverStore =>
 	type === 'tv' ? discoverTv : discoverMovies;
+
+export function resetDiscoverStores(): void {
+	discoverTv.reset();
+	discoverMovies.reset();
+}
 
 /**
  * Add a Discover title with the status chosen in the shared "Add as" dropdown. The backend

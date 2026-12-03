@@ -15,7 +15,7 @@ from app.clients.tvmaze import TvMazeClient
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.security import TokenCipher
-from app.models import User, UserRole
+from app.models import User, UserRole, UserSession
 from app.services import auth as auth_service
 
 
@@ -66,12 +66,16 @@ def get_cipher(settings: SettingsDep) -> TokenCipher:
     return TokenCipher(settings.encryption_key.get_secret_value())
 
 
-def get_current_user(request: Request, db: DbSession, settings: SettingsDep) -> User:
+def get_current_session(request: Request, db: DbSession, settings: SettingsDep) -> UserSession:
     token = request.cookies.get(settings.session_cookie_name)
-    user = auth_service.resolve_session(db, token) if token else None
-    if user is None:
+    session = auth_service.resolve_session(db, token) if token else None
+    if session is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    return user
+    return session
+
+
+def get_current_user(session: Annotated[UserSession, Depends(get_current_session)]) -> User:
+    return session.user
 
 
 def require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
@@ -95,5 +99,6 @@ Tmdb = Annotated[TmdbClient, Depends(get_tmdb)]
 Discord = Annotated[DiscordOAuthClient, Depends(get_discord)]
 Cipher = Annotated[TokenCipher, Depends(get_cipher)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+CurrentSession = Annotated[UserSession, Depends(get_current_session)]
 AdminUser = Annotated[User, Depends(require_admin)]
 B2 = Annotated[B2Client, Depends(get_b2)]

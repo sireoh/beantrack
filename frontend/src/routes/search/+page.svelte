@@ -30,9 +30,9 @@
 	$effect(() => {
 		const q = query;
 		const mode = $searchMode;
+		const id = ++requestId;
 		if (!$userLoaded || !$user || !q) return;
 
-		const id = ++requestId;
 		loading = true;
 		error = null;
 		fetchSearch(mode, q)
@@ -73,7 +73,15 @@
 			await addSearchResult(index);
 			showToast(`Added ${title}`, 'success', 2500);
 		} catch (e) {
-			showError(e);
+			if (
+				e instanceof ApiError &&
+				e.status === 404 &&
+				e.message === 'SEARCH_RESULTS_EXPIRED'
+			) {
+				showToast('Search results expired, please search again');
+			} else {
+				showError(e);
+			}
 		} finally {
 			adding.delete(imdb);
 		}
@@ -83,7 +91,7 @@
 <svelte:head><title>{query ? `${query} · ` : ''}Search · BeanTrack</title></svelte:head>
 
 {#if $user}
-	<div class="mb-6 flex flex-col gap-2 sm:flex-row">
+	<div class="sticky top-16 z-30 -mx-2 mb-6 flex flex-col gap-2 bg-base-100 px-2 py-2 shadow-sm sm:flex-row">
 		<div class="min-w-0 flex-1"><SearchBar /></div>
 		<StatusSelect
 			label="Add as"

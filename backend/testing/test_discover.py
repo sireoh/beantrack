@@ -124,6 +124,34 @@ def test_discover_without_tmdb_token_is_a_clear_error(
 
 # --- adding ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize(
+    ("path", "expected", "tmdb_path"),
+    [
+        ("/api/discover/tv/1396/external-ids", "tt0903747", "/3/tv/1396/external_ids"),
+        (
+            "/api/discover/movies/603/external-ids",
+            "tt0133093",
+            "/3/movie/603/external_ids",
+        ),
+    ],
+)
+def test_external_ids_proxy_uses_tmdb_external_ids(
+    client: TestClient, upstream: FakeUpstream, path: str, expected: str, tmdb_path: str
+) -> None:
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.json() == {"imdb": expected}
+    request = upstream.requests[-1]
+    assert request.url.host == "api.themoviedb.org"
+    assert request.url.path == tmdb_path
+
+
+def test_external_ids_proxy_returns_404_when_no_imdb_id(client: TestClient) -> None:
+    response = client.get("/api/discover/tv/5000/external-ids")
+
+    assert response.status_code == 404
+
 
 @pytest.mark.parametrize("path", ["/api/discover/tv/add", "/api/discover/movies/add"])
 def test_add_requires_login(client: TestClient, path: str) -> None:

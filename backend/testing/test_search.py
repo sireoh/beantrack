@@ -1,5 +1,8 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.models import SessionSearchResult
 from testing.fakes import OMDB_TEST_KEY, FakeUpstream
 
 
@@ -30,6 +33,21 @@ def test_search_tv_uses_tvmaze(alice: TestClient, upstream: FakeUpstream) -> Non
     request = upstream.requests[-1]
     assert request.url.host == "api.tvmaze.com"
     assert request.url.params["q"] == "breaking"
+
+
+def test_search_persists_provider_rows_for_the_authenticated_session(
+    alice: TestClient, db: Session
+) -> None:
+    response = alice.get("/api/search", params={"type": "tv", "q": "breaking"})
+
+    assert response.status_code == 200
+    rows = db.scalars(
+        select(SessionSearchResult).where(SessionSearchResult.media_type == "tv")
+    ).all()
+    assert [(row.imdb, row.tvmaze_id, row.title) for row in rows] == [
+        ("tt0903747", 169, "Breaking Bad"),
+        (None, 999, "Breaking Bad: Obscure Web Series"),
+    ]
 
 
 def test_search_movie_uses_omdb_with_api_key(alice: TestClient, upstream: FakeUpstream) -> None:

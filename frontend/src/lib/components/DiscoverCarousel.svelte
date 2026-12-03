@@ -17,6 +17,7 @@
 	let track = $state<HTMLDivElement>();
 	let canPrev = $state(false);
 	let atEnd = $state(false);
+	let loadingMore = false;
 
 	$effect(() => {
 		store.ensureFirstPage().catch(showError);
@@ -31,6 +32,21 @@
 		if (!track) return;
 		canPrev = track.scrollLeft > 4;
 		atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 8;
+	}
+
+	async function loadMoreOnSwipe() {
+		updateEdges();
+		if (!atEnd || loadingMore || !store.hasMore()) return;
+		loadingMore = true;
+		try {
+			await store.loadNextPage();
+			await tick();
+		} catch (e) {
+			showError(e);
+		} finally {
+			loadingMore = false;
+		}
+		updateEdges();
 	}
 
 	// Re-check the edges whenever cards are added.
@@ -100,7 +116,7 @@
 	{:else}
 		<div
 			bind:this={track}
-			onscroll={updateEdges}
+			onscroll={loadMoreOnSwipe}
 			class="carousel carousel-start w-full gap-3 rounded-box pb-1"
 		>
 			{#each $store.items as item (item.tmdb_id)}

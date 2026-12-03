@@ -1,7 +1,7 @@
 """Manual database snapshots to Backblaze B2, and restoring from them.
 
 Used by the admin API and the daily backup; needs nothing installed, so it works anywhere,
-including Windows. Snapshots are gzip-compressed SQLite files under `BACKUP_PREFIX`.
+including Windows. Snapshots are gzip-compressed SQLite files under separate manual and daily B2 prefixes.
 
 - Backup uses `VACUUM INTO`, which writes a consistent copy while the app keeps running.
 - Restore uses SQLite's online backup API to copy the snapshot *into* the live database,
@@ -14,38 +14,63 @@ import sqlite3
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from typing import Literal
 
 from app.clients.b2 import B2Client, B2File
 from app.core.errors import ConflictError, InvalidRequestError, NotFoundError
 from app.core.ids import new_id
 from app.db.types import utcnow
 
-BACKUP_PREFIX = "manual-backups/"
+MANUAL_BACKUP_PREFIX = "manual-backups/"
+DAILY_BACKUP_PREFIX = "daily-backups/"
+BACKUP_PREFIX = MANUAL_BACKUP_PREFIX
 BACKUP_SUFFIX = ".db.gz"
 CONTENT_TYPE = "application/gzip"
 LOCK_TIMEOUT_SECONDS = 30
 DAILY_LABEL = "daily"
+MANUAL_LABEL = "manual"
+
+BackupKind = Literal["manual", "daily"]
 
 
-def create_backup(b2: B2Client, db_path: Path, *, label: str | None = None) -> B2File:
+def create_backup(
+    b2: B2Client,
+    db_path: Path,
+    *,
+    kind: BackupKind = "manual",
+    pre_restore: bool = False,
+) -> B2File:
     """Snapshot the live database and upload it. Returns the stored file."""
     stamp = utcnow().strftime("%Y%m%dT%H%M%SZ")
     unique = new_id()[:8]  # two backups in the same second must not overwrite each other
-    suffix = f"-{label}" if label else ""
-    name = f"{BACKUP_PREFIX}beantrack-{stamp}-{unique}{suffix}{BACKUP_SUFFIX}"
+    prefix = DAILY_BACKUP_PREFIX if kind == "daily" else MANUAL_BACKUP_PREFIX
+    label = f"-pre-restore-{MANUAL_LABEL}" if pre_restore else f"-{kind}"
+    name = f"{prefix}beantrack-{stamp}-{unique}{label}{BACKUP_SUFFIX}"
     return b2.upload(name, gzip.compress(_snapshot(db_path)), CONTENT_TYPE)
 
 
 def list_backups(b2: B2Client) -> list[B2File]:
-    """Manual backups, newest first."""
-    files = [f for f in b2.list_files(BACKUP_PREFIX) if f.name.endswith(BACKUP_SUFFIX)]
+    """Manual and daily backups, including legacy files under the old shared prefix."""
+    files = [
+        file
+        for prefix in (MANUAL_BACKUP_PREFIX, DAILY_BACKUP_PREFIX)
+        for file in b2.list_files(prefix)
+        if file.name.endswith(BACKUP_SUFFIX)
+    ]
     return sorted(files, key=lambda f: f.uploaded_at, reverse=True)
 
 
 def prune_daily_backups(b2: B2Client, keep: int) -> list[B2File]:
-    """Delete all but the newest `keep` daily backups. Manual and pre-restore backups
-    are never touched. Returns the deleted files."""
-    daily = [f for f in list_backups(b2) if f.name.endswith(f"-{DAILY_LABEL}{BACKUP_SUFFIX}")]
+    """Prune only new daily-folder backups; legacy files are left untouched."""
+    daily = sorted(
+        (
+            file
+            for file in b2.list_files(DAILY_BACKUP_PREFIX)
+            if file.name.endswith(f"-{DAILY_LABEL}{BACKUP_SUFFIX}")
+        ),
+        key=lambda file: file.uploaded_at,
+        reverse=True,
+    )
     stale = daily[max(keep, 0):]
     for file in stale:
         b2.delete(file)
@@ -53,8 +78,7 @@ def prune_daily_backups(b2: B2Client, keep: int) -> list[B2File]:
 
 
 def delete_backup(b2: B2Client, file_id: str) -> B2File:
-    """Delete one backup. Only files under BACKUP_PREFIX are looked up here, so nothing
-    else in the bucket can be deleted this way."""
+    """Delete one listed backup; files outside the backup prefixes are never looked up."""
     backup = next((f for f in list_backups(b2) if f.id == file_id), None)
     if backup is None:
         raise NotFoundError("Backup not found")
@@ -63,10 +87,20 @@ def delete_backup(b2: B2Client, file_id: str) -> B2File:
 
 
 def restore_backup(b2: B2Client, db_path: Path, name: str) -> tuple[B2File, B2File]:
-    """Overwrite the live database with backup `name`. Returns (restored, safety backup)."""
-    if not name.startswith(BACKUP_PREFIX) or not name.endswith(BACKUP_SUFFIX) or ".." in name:
-        raise InvalidRequestError("Not a manual backup name")
-    restored = next((f for f in b2.list_files(BACKUP_PREFIX) if f.name == name), None)
+    """Overwrite the live database with a manual, daily, or legacy backup."""
+    valid_prefix = name.startswith((MANUAL_BACKUP_PREFIX, DAILY_BACKUP_PREFIX))
+    valid_suffix = name.endswith(BACKUP_SUFFIX)
+    valid_daily = name.startswith(DAILY_BACKUP_PREFIX) and name.endswith(
+        f"-{DAILY_LABEL}{BACKUP_SUFFIX}"
+    )
+    if (
+        not valid_prefix
+        or not valid_suffix
+        or ".." in name
+        or (name.startswith(DAILY_BACKUP_PREFIX) and not valid_daily)
+    ):
+        raise InvalidRequestError("Not a recognized backup name")
+    restored = next((file for file in list_backups(b2) if file.name == name), None)
     if restored is None:
         raise InvalidRequestError(f"Backup {name} does not exist")
 
@@ -80,7 +114,7 @@ def restore_backup(b2: B2Client, db_path: Path, name: str) -> tuple[B2File, B2Fi
         snapshot_path.write_bytes(data)
         with closing(sqlite3.connect(snapshot_path)) as snapshot:
             _check_restorable(snapshot, db_path)
-            safety = create_backup(b2, db_path, label="pre-restore")
+            safety = create_backup(b2, db_path, kind="manual", pre_restore=True)
             with closing(sqlite3.connect(db_path, timeout=LOCK_TIMEOUT_SECONDS)) as live:
                 snapshot.backup(live)
     return restored, safety
@@ -119,3 +153,8 @@ def _schema_version(conn: sqlite3.Connection) -> str | None:
     except sqlite3.OperationalError:
         return None
     return str(row[0]) if row else None
+
+
+def backup_kind(file: B2File) -> BackupKind:
+    """Classify by the filename suffix, falling back to manual for legacy files."""
+    return "daily" if file.name.endswith(f"-{DAILY_LABEL}{BACKUP_SUFFIX}") else "manual"

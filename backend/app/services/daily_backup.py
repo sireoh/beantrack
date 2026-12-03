@@ -40,7 +40,7 @@ def next_run(now: datetime, at: time, zone: ZoneInfo) -> datetime:
 def run_once(http: httpx.Client, settings: Settings) -> None:
     """Upload one daily snapshot, then delete daily snapshots beyond the keep count."""
     b2 = B2Client.from_settings(http, settings)
-    file = backups.create_backup(b2, settings.database_path, label=backups.DAILY_LABEL)
+    file = backups.create_backup(b2, settings.database_path, kind="daily")
     log.info("daily backup uploaded: %s (%d bytes)", file.name, file.size)
     for stale in backups.prune_daily_backups(b2, settings.daily_backup_keep):
         log.info("deleted old daily backup: %s", stale.name)

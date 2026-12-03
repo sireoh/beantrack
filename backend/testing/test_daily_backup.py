@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.services import daily_backup
-from app.services.backups import BACKUP_PREFIX
+from app.services.backups import DAILY_BACKUP_PREFIX
 from testing.fakes import FakeUpstream
 
 
@@ -73,25 +73,66 @@ def test_run_once_uploads_a_daily_snapshot(
 
     names = list(upstream.b2_files)
     assert len(names) == 1
-    assert names[0].startswith(BACKUP_PREFIX) and names[0].endswith("-daily.db.gz")
+    assert names[0].startswith(DAILY_BACKUP_PREFIX) and names[0].endswith("-daily.db.gz")
 
 
 def test_run_once_keeps_only_the_newest_daily_backups(
     app: FastAPI, admin: TestClient, settings: Settings, upstream: FakeUpstream
 ) -> None:
     manual = admin.post("/api/admin/backup").json()["name"]
+    legacy_daily = "manual-backups/beantrack-legacy-daily.db.gz"
+    upstream.b2_files[legacy_daily] = (b"legacy", 1)
     keep = settings.model_copy(update={"daily_backup_keep": 2})
-    http = _http(upstream)
 
-    for _ in range(4):
-        daily_backup.run_once(http, keep)
+    with _http(upstream) as http:
+        for _ in range(4):
+            daily_backup.run_once(http, keep)
 
-    daily = sorted(n for n in upstream.b2_files if n.endswith("-daily.db.gz"))
+    daily = sorted(
+        n
+        for n in upstream.b2_files
+        if n.startswith(DAILY_BACKUP_PREFIX) and n.endswith("-daily.db.gz")
+    )
     assert len(daily) == 2
     # The two kept are the two most recently uploaded.
     newest = sorted(upstream.b2_files, key=lambda n: upstream.b2_files[n][1])[-2:]
     assert sorted(newest) == daily
     assert manual in upstream.b2_files  # manual backups are never pruned
+    assert legacy_daily in upstream.b2_files  # legacy daily files are not moved or pruned
+
+
+def test_daily_backup_can_be_restored(
+    app: FastAPI,
+    admin: TestClient,
+    settings: Settings,
+    upstream: FakeUpstream,
+) -> None:
+    with _http(upstream) as http:
+        daily_backup.run_once(http, settings)
+    daily_name = next(name for name in upstream.b2_files if name.startswith(DAILY_BACKUP_PREFIX))
+
+    response = admin.post("/api/admin/restore", json={"name": daily_name})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["restored"]["kind"] == "daily"
+    assert response.json()["safety_backup"]["kind"] == "manual"
+
+
+def test_daily_backup_can_be_deleted(
+    admin: TestClient, settings: Settings, upstream: FakeUpstream
+) -> None:
+    with _http(upstream) as http:
+        daily_backup.run_once(http, settings)
+    backup = next(
+        backup
+        for backup in admin.get("/api/admin/backups").json()
+        if backup["kind"] == "daily"
+    )
+
+    response = admin.delete(f"/api/admin/backups/{backup['id']}")
+
+    assert response.status_code == 204
+    assert backup["name"] not in upstream.b2_files
 
 
 def test_scheduler_does_not_start_without_b2_or_when_disabled(

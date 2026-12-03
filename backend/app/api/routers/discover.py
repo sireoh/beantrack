@@ -3,11 +3,12 @@
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Path, Query, status
 
 from app.api.deps import CurrentUser, DbSession, Omdb, SettingsDep, Tmdb, TvMaze
 from app.clients.tmdb import MAX_PAGE
-from app.schemas.discover import DiscoverAddRequest, DiscoverPage
+from app.core.errors import NotFoundError
+from app.schemas.discover import DiscoverAddRequest, DiscoverPage, ExternalIdsOut
 from app.schemas.movielist import MovieListEntryOut
 from app.schemas.tvlist import TvListEntryOut
 from app.services import discover as discover_service
@@ -15,6 +16,7 @@ from app.services import discover as discover_service
 router = APIRouter(prefix="/discover", tags=["discover"])
 
 Page = Annotated[int, Query(ge=1, le=MAX_PAGE)]
+TmdbId = Annotated[int, Path(gt=0)]
 
 
 @router.get("/tv", response_model=DiscoverPage)
@@ -31,6 +33,22 @@ def discover_movies(
     """One page of popular movies (cached for DISCOVER_CACHE_HOURS)."""
     max_age = timedelta(hours=settings.discover_cache_hours)
     return discover_service.get_page(db, tmdb, "movie", page, max_age)
+
+
+@router.get("/tv/{tmdb_id}/external-ids", response_model=ExternalIdsOut)
+def tv_external_ids(tmdb_id: TmdbId, tmdb: Tmdb) -> ExternalIdsOut:
+    imdb = tmdb.external_imdb_id("tv", tmdb_id)
+    if imdb is None:
+        raise NotFoundError("TMDB has no IMDb id for this title")
+    return ExternalIdsOut(imdb=imdb)
+
+
+@router.get("/movies/{tmdb_id}/external-ids", response_model=ExternalIdsOut)
+def movie_external_ids(tmdb_id: TmdbId, tmdb: Tmdb) -> ExternalIdsOut:
+    imdb = tmdb.external_imdb_id("movie", tmdb_id)
+    if imdb is None:
+        raise NotFoundError("TMDB has no IMDb id for this title")
+    return ExternalIdsOut(imdb=imdb)
 
 
 @router.post("/tv/add", response_model=TvListEntryOut, status_code=status.HTTP_201_CREATED)

@@ -5,9 +5,8 @@
 	import { api, ApiError } from '$lib/api/client';
 	import type { Backup } from '$lib/api/types';
 	import { formatBytes, formatDateTime } from '$lib/format';
-	import { resetLists } from '$lib/stores/lists';
 	import { showError, showToast } from '$lib/stores/toasts';
-	import { loadUser } from '$lib/stores/user';
+	import { loadUser, resetUserStores } from '$lib/stores/user';
 	import ConfirmModal from './ConfirmModal.svelte';
 
 	let backups = $state<Backup[] | null>(null);
@@ -54,7 +53,7 @@
 			const result = await api.restoreBackup(restoreTarget.name);
 			showToast(`Restored ${describe(result.restored)}`, 'success', 6000);
 			// Everything may have changed (including whether this session still exists).
-			resetLists();
+			resetUserStores();
 			await loadUser();
 			await refresh();
 		} catch (e) {
@@ -85,8 +84,7 @@
 	<div class="card-body gap-4">
 		<h2 class="card-title">Admin · Database backups</h2>
 		<p class="text-sm text-base-content/70">
-			Snapshots of the SQLite database in the B2 bucket: one taken automatically each day, plus
-			any you take here.
+			Manual and daily snapshots of the SQLite database in separate B2 folders.
 		</p>
 
 		<div class="flex flex-wrap gap-2">
@@ -107,13 +105,16 @@
 		{:else if backups === null}
 			<span class="loading loading-spinner"></span>
 		{:else if backups.length === 0}
-			<p class="text-sm text-base-content/60">No manual backups yet.</p>
+			<p class="text-sm text-base-content/60">No backups yet.</p>
 		{:else}
 			<ul class="flex flex-col divide-y divide-base-300 rounded-box bg-base-100">
 				{#each backups as backup (backup.id)}
 					<li class="flex flex-wrap items-center gap-2 px-3 py-2">
 						<span class="min-w-0 flex-1">
 							{describe(backup)}
+							<span class="ml-1 badge badge-ghost badge-sm">
+								{backup.kind === 'daily' ? 'Daily' : 'Manual'}
+							</span>
 							{#if backup.name.includes('-pre-restore')}
 								<span class="ml-1 badge badge-ghost badge-sm">before restore</span>
 							{/if}

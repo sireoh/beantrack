@@ -70,6 +70,10 @@ export interface DiscoverPage {
 	results: DiscoverItem[];
 }
 
+export interface DiscoverExternalIds {
+	imdb: string;
+}
+
 export interface DiscoverAddRequest {
 	tmdb_id: number;
 	status?: WatchStatus;
@@ -110,9 +114,8 @@ export interface TvList {
 }
 
 export interface TvAddRequest {
-	show: { imdb: string; tvmaze_id: number; title: string; image: string | null; score: number | null };
+	imdb: string;
 	status?: WatchStatus;
-	current_episode?: number;
 }
 
 /** PATCH /api/tvlist/{imdb}/progress: exactly one of `delta` / `set_to`. */
@@ -142,7 +145,7 @@ export interface MovieList {
 }
 
 export interface MovieAddRequest {
-	movie: { imdb: string; title: string; image: string | null };
+	imdb: string;
 	status?: WatchStatus;
 }
 
@@ -177,6 +180,7 @@ export interface ProfileImportResult {
 export interface Backup {
 	id: string; // B2 file id
 	name: string;
+	kind: 'manual' | 'daily';
 	size: number; // bytes
 	created_at: string;
 }

@@ -6,6 +6,7 @@ import type { WatchStatus } from '$lib/status';
 import type {
 	Backup,
 	DiscoverAddRequest,
+	DiscoverExternalIds,
 	DiscoverPage,
 	Episode,
 	MovieAddRequest,
@@ -94,6 +95,11 @@ export const api = {
 	discoverTv: (page: number) => request<DiscoverPage>('GET', `/api/discover/tv?page=${page}`),
 	discoverMovies: (page: number) =>
 		request<DiscoverPage>('GET', `/api/discover/movies?page=${page}`),
+	discoverExternalIds: (type: 'tv' | 'movie', tmdbId: number) =>
+		request<DiscoverExternalIds>(
+			'GET',
+			`/api/discover/${type === 'tv' ? 'tv' : 'movies'}/${tmdbId}/external-ids`
+		),
 	addDiscoverTv: (body: DiscoverAddRequest) =>
 		request<TvListEntry>('POST', '/api/discover/tv/add', body),
 	addDiscoverMovie: (body: DiscoverAddRequest) =>

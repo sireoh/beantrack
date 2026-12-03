@@ -4,6 +4,7 @@ Used for the Discover pages (popular titles, cached per page) and to turn a TMDB
 an IMDb id when one of those titles is added to a list.
 """
 
+import re
 from typing import Any, Literal
 
 import httpx
@@ -50,9 +51,14 @@ class TmdbClient:
 
     def tv_imdb_id(self, tmdb_id: int) -> str | None:
         """IMDb id of a TV show (from /tv/{id}/external_ids), or None if TMDB has none."""
-        payload = self._get(f"/tv/{tmdb_id}/external_ids", allow_404=True)
+        return self.external_imdb_id("tv", tmdb_id)
+
+    def external_imdb_id(self, kind: DiscoverKind, tmdb_id: int) -> str | None:
+        """IMDb id from the external IDs endpoint for a Discover card."""
+        payload = self._get(f"/{kind}/{tmdb_id}/external_ids", allow_404=True)
         if payload is None:
-            raise NotFoundError("Couldn't find this show on TMDB")
+            noun = "show" if kind == "tv" else "movie"
+            raise NotFoundError(f"Couldn't find this {noun} on TMDB")
         return _imdb_or_none(payload)
 
     def movie_imdb_id(self, tmdb_id: int) -> str | None:
@@ -67,4 +73,4 @@ def _imdb_or_none(payload: object) -> str | None:
     if not isinstance(payload, dict):
         raise UpstreamError("TMDB returned an unexpected response")
     imdb = payload.get("imdb_id")
-    return imdb if isinstance(imdb, str) and imdb.startswith("tt") else None
+    return imdb if isinstance(imdb, str) and re.fullmatch(r"tt\d{5,10}", imdb) else None

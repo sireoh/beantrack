@@ -80,56 +80,68 @@ All routes are under `/api`. Interactive docs: http://localhost:8000/docs
 | GET | `/api/auth/me` | ✔ | Current user |
 | POST | `/api/auth/profile/refresh` | ✔ | Refresh username and avatar from Discord |
 | GET | `/api/tvlist` | ✔ | Full TV list |
-| POST | `/api/tvlist/add` | ✔ | `{"show": {"imdb": "tt0903747", "tvmaze_id": 169, "title": "Breaking Bad", "image": "...", "score": 9.2}, "status": "watching"}` |
+| POST | `/api/tvlist/add` | ✔ | `{"imdb": "tt0903747", "status": "watching"}`; resolves metadata from this login session's latest TV search |
 | GET | `/api/tvlist/{imdb}/episodes` | ✔ | Return the cached episodes for a TV show |
 | PATCH | `/api/tvlist/{imdb}/progress` | ✔ | Update clamped episode progress and current episode metadata; also syncs status (see below) in the same commit |
 | PATCH | `/api/tvlist/{imdb}/status` | ✔ | `{"status": "watching"}` |
 | DELETE | `/api/tvlist/{imdb}` | ✔ | Remove a show from the current user's list |
 | GET | `/api/movielist` | ✔ | Full movie list |
-| POST | `/api/movielist/add` | ✔ | `{"movie": {"imdb": "tt0133093", "title": "The Matrix", "image": "..."}, "status": "planned"}` |
+| POST | `/api/movielist/add` | ✔ | `{"imdb": "tt0133093", "status": "planned"}`; resolves metadata from this login session's latest movie search |
 | PATCH | `/api/movielist/{imdb}/status` | ✔ | `{"status": "completed"}` |
 | DELETE | `/api/movielist/{imdb}` | ✔ | Remove a movie from the current user's list |
 | GET | `/api/search?type=tv\|movie&q=` | ✔ | TVmaze for `tv`, OMDb for `movie` |
 | GET | `/api/discover/tv?page=N` | – | Popular shows from TMDB (`page` 1–500), cached per page in SQLite |
 | GET | `/api/discover/movies?page=N` | – | Popular movies from TMDB, cached the same way |
+| GET | `/api/discover/tv/{tmdb_id}/external-ids` | – | Resolve a Discover show's IMDb ID through TMDB |
+| GET | `/api/discover/movies/{tmdb_id}/external-ids` | – | Resolve a Discover movie's IMDb ID through TMDB |
 | POST | `/api/discover/tv/add` | ✔ | `{"tmdb_id": 1396, "status": "watching"}`: TMDB → IMDb id → TVmaze, then the normal TV add |
 | POST | `/api/discover/movies/add` | ✔ | `{"tmdb_id": 603}`: TMDB → IMDb id → OMDb, then the normal movie add |
 | GET | `/api/auth/profile/export` | ✔ | Download your list entries (no show/movie metadata) |
 | PATCH | `/api/auth/profile/theme` | ✔ | `{"theme": "dark"}` (`light` or `dark`); saved on the account |
 | POST | `/api/auth/profile/import` | ✔ | Body: an export file. Adds missing entries, returns `{imported, skipped, failed, failures}` |
 | POST | `/api/admin/backup` | admin | Snapshot the database (`VACUUM INTO`) and upload it to B2 |
-| GET | `/api/admin/backups` | admin | Manual backups, newest first (each has a B2 file `id`) |
-| DELETE | `/api/admin/backups/{id}` | admin | Delete one manual backup; files outside `manual-backups/` are never touched |
-| POST | `/api/admin/restore` | admin | `{"name": "manual-backups/…"}`; uploads a safety backup, then restores |
+| GET | `/api/admin/backups` | admin | Manual and daily backups, newest first (each has a B2 file `id` and `kind`) |
+| DELETE | `/api/admin/backups/{id}` | admin | Delete one listed manual or daily backup |
+| POST | `/api/admin/restore` | admin | `{"name": "manual-backups/…"}` or a daily-backups name; uploads a safety backup, then restores |
 | DELETE | `/api/admin/discover-cache` | admin | Empty both Discover cache tables |
 | GET | `/api/health` | – | Liveness |
 
 `status` is one of `watching | completed | planned | dropped` (default `planned`).
 Progress and status stay in sync (`services/lists.py`): reaching the last episode sets Completed; moving off the last episode of a Completed show sets Watching; setting Completed jumps to the last episode. Planned and Dropped are otherwise left alone.
 
-`current_episode` is a zero-based index into the cached episode list and defaults to `0`. Adding
-something already on your list returns 409. The add endpoint stores the supplied show metadata,
-then synchronously fetches and caches episodes from TVmaze with
-`/shows/{tvmaze_id}?embed=episodes`. The response includes `episodes_count` rather than the full
-episode list. Progress updates accept exactly one of `set_to` or `delta`, plus the required
+Search results are cached as a replaceable snapshot per login session and media type. A new
+search replaces only that session's results of the same type. Adds accept only the IMDb ID and
+status; metadata is resolved from that session's snapshot. A missing result returns HTTP 404 with
+`SEARCH_RESULTS_EXPIRED`. Logging out deletes only that session's snapshot. Expired sessions
+are removed by the daily cleanup task.
+
+`current_episode` is a zero-based index into the cached episode list and starts at `0` for a new
+add. Adding something already on your list returns 409. A TV add fetches and caches episodes from
+TVmaze only when the shared catalog has no episodes for that show. The response includes
+`episodes_count` rather than the full episode list. Progress updates accept exactly one of
+`set_to` or `delta`, plus the required
 `current_episode_metadata` episode object, for example
 `{"id": 1874762, "season": 1, "number": 1, "title": "Pilot", "image": "..."}`.
 
-Movie ratings are fetched from OMDb only when `/api/movielist/add` first inserts
-the shared movie catalog row. OMDb's `imdbRating` is stored and returned as `score`;
-later users reuse the cached value without another detail request.
+Movie ratings are fetched from OMDb only when an add first inserts the shared movie catalog row.
+OMDb's `imdbRating` is stored and returned as `score`; later users reuse the cached value without
+another detail request. A search-add uses cached search metadata and fetches the rating; a
+Discover add fetches OMDb details once.
 
 ### Discover (TMDB)
 
 `TMDB_BEARER_TOKEN` (TMDB's "API Read Access Token") enables Discover; without it the discover
-routes answer 400. Each page of `/discover/tv` and `/discover/movie` is stored in
+routes answer 400. Discover's poster/title IMDb links use a backend proxy for TMDB's external-ID
+endpoints, so the bearer token never enters browser code. Each page of `/discover/tv` and
+`/discover/movie` is stored in
 `discovercache_tv` / `discovercache_movies` (one row per page: results JSON, `total_pages`,
 `fetched_at`) and served from there while it is younger than `DISCOVER_CACHE_HOURS` (24). Older
 pages are fetched again on the next request; if TMDB is down, the expired page is served instead
 of an error. TMDB never returns pages above 500, so `total_pages` is capped there.
 
-Discover results have no IMDb id. Adding one asks TMDB for it (`/tv/{id}/external_ids` or
-`/movie/{id}`), then runs the same add as search, so the list entry is identical. The TMDB id is
+Discover results may not have an IMDb id. Clicking a poster/title asks TMDB for it
+(`/tv/{id}/external_ids` or `/movie/{id}/external_ids`) through the backend proxy. Adding one
+resolves TMDB's IMDb ID and then runs the shared catalog/list insertion. The TMDB id is
 then saved on the catalog row (`tvshows.tmdb_id` / `movies.tmdb_id`), and Discover results for
 known titles carry their `imdb`, which the frontend uses to show "Added".
 
@@ -203,7 +215,8 @@ key and bucket name into `.env` (`B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_N
 empty to run without backups. Nothing else needs to be installed, so this works on Windows too.
 
 Each backup uses SQLite's `VACUUM INTO` to write a consistent copy while the app keeps running,
-gzips it and uploads it to `manual-backups/` in the bucket through B2's native API.
+then uploads the gzip file through B2's native API. Manual files use `manual-backups/` and the
+`-manual.db.gz` suffix; scheduled files use `daily-backups/` and the `-daily.db.gz` suffix.
 
 ### Daily backup
 
@@ -216,17 +229,20 @@ While the API runs, a background thread takes one backup a day and keeps the new
 | `DAILY_BACKUP_TIMEZONE` | `UTC` | IANA time zone name, e.g. `America/Vancouver`; daylight saving is handled |
 | `DAILY_BACKUP_KEEP` | `7` | How many daily backups to keep; older ones are deleted |
 
-Daily backups are named `…-daily.db.gz`. Only those are pruned; manual and pre-restore backups
-are kept until you delete them. A run costs about 2 B2 Class C transactions (authorize + list),
+Daily backups are named `daily-backups/…-daily.db.gz`. Only new files in that folder are pruned;
+manual and pre-restore backups are kept until you delete them. Existing daily files under the old
+`manual-backups/` prefix remain listed/restorable and are not moved or pruned automatically.
+A run costs about 2 B2 Class C transactions (authorize + list),
 far under the free tier's 2,500 a day; uploads and deletes are Class A, which is free. Run a
 single uvicorn worker so the backup only runs once.
 
 ### Manual backups and restore
 
 Admins can take on-demand backups from the Settings page or with `POST /api/admin/backup`, and
-delete them with `DELETE /api/admin/backups/{id}`.
+delete them with `DELETE /api/admin/backups/{id}`. The Admin page lists both manual and daily
+backups and labels their type; either can be restored.
 
-Restoring (`POST /api/admin/restore`) first uploads a `-pre-restore` snapshot of the current data,
+Restoring (`POST /api/admin/restore`) first uploads a `-pre-restore-manual` snapshot of the current data,
 then copies the chosen backup into the live database with SQLite's online backup API, so open
 connections pick the change up. It refuses backups from a different Alembic schema revision.
 Sessions are restored too, so you may need to log in again afterwards.
@@ -235,7 +251,7 @@ To restore by hand on a new server (no admin user yet), download a backup from t
 stop the app, then unpack it into the data folder:
 
 ```bash
-gunzip -c beantrack-20261114T030000Z-xxxxxxxx-daily.db.gz > data/beantrack.db
+gunzip -c daily-backups/beantrack-20261114T030000Z-xxxxxxxx-daily.db.gz > data/beantrack.db
 ```
 
 **Keep `ENCRYPTION_KEY` backed up separately** (e.g. in a password manager). Without it the

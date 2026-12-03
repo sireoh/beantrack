@@ -13,7 +13,8 @@
 		showScore,
 		vertical = false,
 		details,
-		action
+		action,
+		onDiscoverClick
 	}: {
 		/** Links the title to IMDb when known. */
 		imdb: string | null;
@@ -29,6 +30,8 @@
 		details: Snippet;
 		/** The add button. */
 		action: Snippet;
+		/** Resolve a Discover IMDb ID before opening IMDb in a new tab. */
+		onDiscoverClick?: () => void;
 	} = $props();
 
 	const label = $derived(year ? `${title} (${year})` : title);
@@ -36,7 +39,20 @@
 
 <article class="card h-full bg-base-200 shadow-sm {vertical ? '' : 'flex-row sm:flex-col'}">
 	<figure class="aspect-[2/3] shrink-0 bg-base-300 {vertical ? 'w-full' : 'w-24 sm:w-full'}">
-		{#if image}
+		{#if onDiscoverClick}
+			<button
+				type="button"
+				class="block h-full w-full cursor-pointer"
+				aria-label="Open {title} on IMDb"
+				onclick={onDiscoverClick}
+			>
+				{#if image}
+					<img src={image} alt="" loading="lazy" class="h-full w-full object-cover" />
+				{:else}
+					<ImageOff size={32} class="opacity-40" />
+				{/if}
+			</button>
+		{:else if image}
 			<img src={image} alt="" loading="lazy" class="h-full w-full object-cover" />
 		{:else}
 			<ImageOff size={32} class="opacity-40" />
@@ -45,7 +61,15 @@
 
 	<div class="card-body min-w-0 gap-2 p-3 {vertical ? '' : 'sm:p-4'}">
 		<h2 class="card-title text-base leading-snug">
-			{#if imdb}
+			{#if onDiscoverClick}
+				<button
+					type="button"
+					class="link link-hover text-left"
+					onclick={onDiscoverClick}
+				>
+					{label}
+				</button>
+			{:else if imdb}
 				<a href={imdbUrl(imdb)} target="_blank" rel="noopener noreferrer" class="link link-hover">
 					{label}
 				</a>

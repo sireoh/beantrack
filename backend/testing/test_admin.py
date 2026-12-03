@@ -4,9 +4,13 @@ import gzip
 import sqlite3
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
+from app.services import daily_backup
+from app.services.backups import DAILY_BACKUP_PREFIX, MANUAL_BACKUP_PREFIX
 from testing.fakes import FakeUpstream, b2_file_id, movie_add_payload
 
 ADMIN_ROUTES = [
@@ -45,8 +49,8 @@ def test_backup_uploads_a_gzipped_sqlite_snapshot(
 
     assert response.status_code == 201, response.text
     body = response.json()
-    assert body["name"].startswith("manual-backups/beantrack-")
-    assert body["name"].endswith(".db.gz")
+    assert body["name"].startswith(f"{MANUAL_BACKUP_PREFIX}beantrack-")
+    assert body["name"].endswith("-manual.db.gz")
     data, _ = upstream.b2_files[body["name"]]
     assert body["size"] == len(data)
 
@@ -64,7 +68,42 @@ def test_list_backups_newest_first(admin: TestClient) -> None:
     backups = admin.get("/api/admin/backups").json()
 
     assert [b["name"] for b in backups] == [second, first]
+    assert all(backup["kind"] == "manual" for backup in backups)
     assert all(b["size"] > 0 and b["created_at"] for b in backups)
+
+
+def test_admin_lists_manual_and_daily_backups_with_kind(
+    admin: TestClient, settings: Settings, upstream: FakeUpstream
+) -> None:
+    manual = admin.post("/api/admin/backup").json()
+
+    with httpx.Client(transport=upstream.transport()) as http:
+        daily_backup.run_once(http, settings)
+
+    backups = admin.get("/api/admin/backups").json()
+
+    assert {backup["kind"] for backup in backups} == {"manual", "daily"}
+    assert any(backup["name"].startswith(DAILY_BACKUP_PREFIX) for backup in backups)
+    assert any(backup["name"] == manual["name"] for backup in backups)
+
+
+def test_legacy_daily_backup_remains_visible_and_restorable(
+    admin: TestClient, upstream: FakeUpstream
+) -> None:
+    manual = admin.post("/api/admin/backup").json()
+    legacy_daily = "manual-backups/beantrack-legacy-daily.db.gz"
+    upstream.b2_files[legacy_daily] = upstream.b2_files[manual["name"]]
+
+    backup = next(
+        backup
+        for backup in admin.get("/api/admin/backups").json()
+        if backup["name"] == legacy_daily
+    )
+    response = admin.post("/api/admin/restore", json={"name": legacy_daily})
+
+    assert backup["kind"] == "daily"
+    assert response.status_code == 200, response.text
+    assert response.json()["restored"]["name"] == legacy_daily
 
 
 def test_restore_brings_back_the_snapshot_and_keeps_a_safety_copy(
@@ -80,7 +119,7 @@ def test_restore_brings_back_the_snapshot_and_keeps_a_safety_copy(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["restored"]["name"] == backup
-    assert body["safety_backup"]["name"].endswith("-pre-restore.db.gz")
+    assert body["safety_backup"]["name"].endswith("-pre-restore-manual.db.gz")
     assert body["safety_backup"]["name"] in upstream.b2_files
     entries = alice.get("/api/movielist").json()["entries"]
     assert [e["movie"]["imdb"] for e in entries] == ["tt0133093"]
@@ -117,7 +156,7 @@ def test_backups_have_ids_and_can_be_deleted(admin: TestClient, upstream: FakeUp
     assert gone["name"] not in upstream.b2_files
 
 
-def test_delete_only_reaches_manual_backups(admin: TestClient, upstream: FakeUpstream) -> None:
+def test_delete_only_reaches_backup_prefixes(admin: TestClient, upstream: FakeUpstream) -> None:
     other_file = "someone-else/important.bin"
     upstream.b2_files[other_file] = (b"keep me", 1)
 

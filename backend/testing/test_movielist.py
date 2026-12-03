@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -73,9 +75,18 @@ def test_delete_missing_movie_is_404(alice: TestClient) -> None:
 
 
 def test_add_unknown_movie_is_404(alice: TestClient) -> None:
-    payload = movie_add_payload()
-    payload["movie"]["imdb"] = "tt9999999"
-    assert alice.post("/api/movielist/add", json=payload).status_code == 404
+    response = alice.post("/api/movielist/add", json=movie_add_payload("tt9999999"))
+    assert response.status_code == 404
+    assert response.json()["detail"] == "SEARCH_RESULTS_EXPIRED"
+
+
+def test_add_movie_rejects_client_metadata(alice: TestClient) -> None:
+    response = alice.post(
+        "/api/movielist/add",
+        json={"imdb": "tt0133093", "title": "Forged", "image": "https://invalid"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_movie_data_is_fetched_once_and_shared(
@@ -89,7 +100,24 @@ def test_movie_data_is_fetched_once_and_shared(
     assert request.url.params["i"] == "tt0133093"
     assert request.url.params["apikey"] == "omdb-test-key"
     assert db.scalar(select(func.count()).select_from(Movie)) == 1
-    assert db.get(Movie, "tt0133093").score == 8.7
+    movie = db.get(Movie, "tt0133093")
+    assert movie is not None
+    assert movie.score == 8.7
+
+
+def test_concurrent_first_movie_add_fetches_rating_once(
+    alice: TestClient, bob: TestClient, upstream: FakeUpstream
+) -> None:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda client: client.post("/api/movielist/add", json=movie_add_payload()),
+                (alice, bob),
+            )
+        )
+
+    assert [response.status_code for response in responses] == [201, 201]
+    assert upstream.count("www.omdbapi.com") == 1
 
 
 def test_update_movie_status(alice: TestClient, bob: TestClient) -> None:

@@ -8,7 +8,7 @@ from app.clients.discord import DiscordOAuthClient
 from app.core.errors import AuthenticationError
 from app.core.security import TokenCipher, hash_session_token, new_session_token
 from app.db.types import utcnow
-from app.models import User
+from app.models import User, UserSession
 from app.repositories import sessions as sessions_repo
 from app.repositories import users as users_repo
 
@@ -66,10 +66,9 @@ def login_with_discord(
     return raw_token
 
 
-def resolve_session(db: Session, raw_token: str) -> User | None:
-    """The user owning a valid, unexpired session token, or None."""
-    session = sessions_repo.get_active(db, hash_session_token(raw_token), utcnow())
-    return session.user if session else None
+def resolve_session(db: Session, raw_token: str) -> UserSession | None:
+    """The valid, unexpired login session for a raw cookie token, or None."""
+    return sessions_repo.get_active(db, hash_session_token(raw_token), utcnow())
 
 
 def refresh_profile(

@@ -60,9 +60,15 @@
 	}
 </script>
 
-<div class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+<div
+	class="sticky z-30 -mx-2 mb-6 flex flex-col gap-2 bg-base-100 px-2 py-2 shadow-sm sm:flex-row sm:items-center sm:justify-between {$user
+		? 'top-28 md:top-16'
+		: 'top-16'}"
+>
 	<h1 class="text-2xl font-bold">{heading}</h1>
-	<StatusSelect label="Add as" value={$addStatus} onchange={(status) => addStatus.set(status)} />
+	{#if $user}
+		<StatusSelect label="Add as" value={$addStatus} onchange={(status) => addStatus.set(status)} />
+	{/if}
 </div>
 
 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

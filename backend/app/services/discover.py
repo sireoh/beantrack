@@ -7,7 +7,7 @@ the same add flow as search (TVmaze for shows, OMDb for movies).
 
 import logging
 from datetime import datetime, timedelta
-from typing import cast
+from typing import TypeAlias, cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -31,15 +31,18 @@ from app.models import (
 from app.repositories import movielists as movielists_repo
 from app.repositories import tvlists as tvlists_repo
 from app.schemas.discover import DiscoverItem, DiscoverPage
-from app.schemas.movielist import MovieData, MovieListAddRequest
 from app.schemas.search import MediaType
-from app.schemas.tvlist import TvListAddRequest, TvShowData
 from app.services import lists as list_service
 
 log = logging.getLogger("uvicorn.error.discover")
 
-_CACHE = {"tv": DiscoverCacheTv, "movie": DiscoverCacheMovie}
-_CATALOG = {"tv": TvShow, "movie": Movie}
+_CacheModel: TypeAlias = type[DiscoverCacheTv] | type[DiscoverCacheMovie]
+_CatalogModel: TypeAlias = type[TvShow] | type[Movie]
+_CACHE: dict[DiscoverKind, _CacheModel] = {
+    "tv": DiscoverCacheTv,
+    "movie": DiscoverCacheMovie,
+}
+_CATALOG: dict[DiscoverKind, _CatalogModel] = {"tv": TvShow, "movie": Movie}
 
 
 def get_page(
@@ -47,7 +50,7 @@ def get_page(
 ) -> DiscoverPage:
     """Cache-first: a fresh cached page, else TMDB (saved for next time)."""
     model = _CACHE[kind]
-    row = db.get(model, page)
+    row = cast(DiscoverCacheTv | DiscoverCacheMovie | None, db.get(model, page))
     now = utcnow()
     if row is None or now - row.fetched_at >= max_age:
         try:
@@ -90,21 +93,9 @@ def add_tv(
     if tvlists_repo.get_entry(db, user.tvlist.tvlist_id, imdb) is not None:
         raise ConflictError(list_service.TV_DUPLICATE)
 
-    found = tvmaze.lookup_by_imdb(imdb)
-    if found is None or found.tvmaze_id is None:
-        raise NotFoundError("Couldn't find this title on TVmaze")
-    # Exactly what the search page sends for a TVmaze result.
-    request = TvListAddRequest(
-        show=TvShowData(
-            imdb=imdb,
-            tvmaze_id=found.tvmaze_id,
-            title=found.title,
-            image=found.image,
-            score=found.score,
-        ),
-        status=status,
+    entry = list_service.add_tvshow(
+        db, tvmaze=tvmaze, user=user, imdb=imdb, status=status
     )
-    entry = list_service.add_tvshow(db, tvmaze=tvmaze, user=user, request=request)
     _link_tmdb_id(db, "tv", imdb, tmdb_id)
     return entry
 
@@ -126,14 +117,9 @@ def add_movie(
         raise ConflictError(list_service.MOVIE_DUPLICATE)
 
     try:
-        details = omdb.get_movie(imdb)
+        entry = list_service.add_movie(db, omdb=omdb, user=user, imdb=imdb, status=status)
     except NotFoundError as exc:
         raise NotFoundError("Couldn't find this title on OMDb") from exc
-    # Exactly what the search page sends for an OMDb result.
-    request = MovieListAddRequest(
-        movie=MovieData(imdb=imdb, title=details.title, image=details.image), status=status
-    )
-    entry = list_service.add_movie(db, omdb=omdb, user=user, request=request, details=details)
     _link_tmdb_id(db, "movie", imdb, tmdb_id)
     return entry
 
@@ -154,7 +140,7 @@ def _save_page(
         db.commit()
     except IntegrityError:  # another request cached the same page first
         db.rollback()
-        existing = db.get(model, page)
+        existing = cast(DiscoverCacheTv | DiscoverCacheMovie | None, db.get(model, page))
         assert existing is not None
         return existing
     return row
@@ -192,7 +178,7 @@ def _with_imdb(db: Session, kind: DiscoverKind, items: list[DiscoverItem]) -> li
 
 def _link_tmdb_id(db: Session, kind: DiscoverKind, imdb: str, tmdb_id: int) -> None:
     """Remember the TMDB id on the catalog row (if the title is in the catalog yet)."""
-    row = db.get(_CATALOG[kind], imdb)
+    row = cast(TvShow | Movie | None, db.get(_CATALOG[kind], imdb))
     if row is not None and row.tmdb_id != tmdb_id:
         row.tmdb_id = tmdb_id
         db.commit()

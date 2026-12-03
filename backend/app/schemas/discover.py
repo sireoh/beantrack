@@ -5,6 +5,10 @@ from app.schemas.common import RequestModel
 from app.schemas.search import MediaType
 
 
+class ExternalIdsOut(BaseModel):
+    imdb: str
+
+
 class DiscoverItem(BaseModel):
     """One TMDB discover result, the same shape for TV and movies."""
 

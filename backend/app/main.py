@@ -16,6 +16,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.session import build_engine, build_sessionmaker
 from app.services.daily_backup import start_scheduler
+from app.services.session_cleanup import start_scheduler as start_session_cleanup
 
 USER_AGENT = "BeanTrack/0.3"
 
@@ -38,7 +39,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         scheduler = start_scheduler(http, settings)
+        session_cleanup = start_session_cleanup(build_sessionmaker(engine))
         yield
+        session_cleanup.stop()
         if scheduler:
             scheduler.stop()
         http.close()

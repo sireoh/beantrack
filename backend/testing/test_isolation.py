@@ -28,16 +28,14 @@ def test_same_show_tracked_independently(alice: TestClient, bob: TestClient) -> 
     alice.post("/api/tvlist/add", json=tv_add_payload(status="completed"))
 
     # Bob can add the show Alice already has (no 409 leaking across users)...
-    response = bob.post(
-        "/api/tvlist/add", json=tv_add_payload(status="watching", current_episode=1)
-    )
+    response = bob.post("/api/tvlist/add", json=tv_add_payload(status="watching"))
     assert response.status_code == 201
 
     # ...and each keeps their own progress.
     alice_entry = alice.get("/api/tvlist").json()["entries"][0]
     bob_entry = bob.get("/api/tvlist").json()["entries"][0]
     assert (alice_entry["status"], alice_entry["current_episode"]) == ("completed", 1)  # last ep
-    assert (bob_entry["status"], bob_entry["current_episode"]) == ("watching", 1)
+    assert (bob_entry["status"], bob_entry["current_episode"]) == ("watching", 0)
 
 
 def test_movie_entries_are_isolated(alice: TestClient, bob: TestClient) -> None:

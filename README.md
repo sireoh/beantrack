@@ -18,34 +18,41 @@ forwards it to the backend. So the same images work on any host; only `.env` cha
 All configuration is in the root `.env` (copy `.env.example`); compose passes it to the
 containers. Nothing is baked into the images.
 
-### Build the frontend (on your machine)
-
-SvelteKit bakes `PUBLIC_*` values into the build, so use the `docker` mode: its
-`frontend/.env.docker` overrides `PUBLIC_API_URL` with an empty value, whatever your dev
-`frontend/.env` says, and the site then calls `/api` on whatever host serves it.
-
-```bash
-cd frontend
-npm run build:docker
-```
-
 ### Build and push the images
 
-Log in to GHCR once with a GitHub personal access token that has the `write:packages` scope
-(paste the token at the password prompt):
+From the repo root, run the PowerShell update script:
 
-```bash
+```powershell
+.\update_docker.ps1
+```
+
+The script logs the current and new version, prompts whether to run
+`npm run build` for the frontend, builds and pushes the backend and frontend images, and updates
+`VERSION` only after both pushes succeed.
+
+By default it applies a patch bump. You can choose another bump with `-Bump`:
+
+```powershell
+.\update_docker.ps1 -Bump minor
+.\update_docker.ps1 -Bump major
+.\update_docker.ps1 -Bump patch
+.\update_docker.ps1 -Bump none
+```
+
+Log in to GHCR once with a GitHub personal access token that has the `write:packages` scope
+before running the script (paste the token at the password prompt):
+
+```powershell
 docker login ghcr.io -u sireoh
 ```
 
-From the repo root (set the version to whatever you are releasing):
+The script pushes each versioned image and its floating tag:
 
-```bash
-docker buildx build --platform linux/amd64 --push -t ghcr.io/sireoh/beantrack:backend -t ghcr.io/sireoh/beantrack:backend-0.3.0 ./backend
-```
-
-```bash
-docker buildx build --platform linux/amd64 --push -t ghcr.io/sireoh/beantrack:frontend -t ghcr.io/sireoh/beantrack:frontend-0.2.0 ./frontend
+```text
+ghcr.io/sireoh/beantrack:backend-<version>
+ghcr.io/sireoh/beantrack:backend
+ghcr.io/sireoh/beantrack:frontend-<version>
+ghcr.io/sireoh/beantrack:frontend
 ```
 
 ### Run

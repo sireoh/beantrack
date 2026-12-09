@@ -27,7 +27,7 @@ From the repo root, run the PowerShell update script:
 ```
 
 The script logs the current and new version, prompts whether to run
-`npm run build` for the frontend, builds and pushes the backend and frontend images, and updates
+`npm run build:docker` for the frontend, builds and pushes the backend and frontend images, and updates
 `VERSION` only after both pushes succeed.
 
 By default it applies a patch bump. You can choose another bump with `-Bump`:

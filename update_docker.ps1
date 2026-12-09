@@ -15,11 +15,11 @@ $Frontend    = Join-Path $Root "frontend"
 $VersionFile = Join-Path $Root "VERSION"
 
 # ---- Interactive prompt (blocking, runs first) ----
-$answer = Read-Host "Run 'npm run build' for the ./frontend before building images? [y/N]"
+$answer = Read-Host "Run 'npm run build:docker' for the ./frontend before building images? [y/N]"
 if ($answer -match '^(?i)y(es)?$') {
     Write-Host "==> Running frontend build..." -ForegroundColor Cyan
-    npm run build --prefix $Frontend
-    if ($LASTEXITCODE -ne 0) { throw "Frontend build failed (npm run build)" }
+    npm run build:docker --prefix $Frontend
+    if ($LASTEXITCODE -ne 0) { throw "Frontend build failed (npm run build:docker)" }
     Write-Host "==> Frontend build completed." -ForegroundColor Green
 } else {
     Write-Host "==> Skipping frontend build." -ForegroundColor Yellow

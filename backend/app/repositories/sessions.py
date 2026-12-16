@@ -1,6 +1,8 @@
 from datetime import datetime
+from typing import Any, cast
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import UserSession
@@ -14,6 +16,7 @@ def create(
     created_at: datetime,
     expires_at: datetime,
     device_info: str | None,
+    ip_address: str | None = None,
 ) -> UserSession:
     row = UserSession(
         session_id=session_id,
@@ -21,6 +24,7 @@ def create(
         created_at=created_at,
         expires_at=expires_at,
         device_info=device_info,
+        ip_address=ip_address,
     )
     db.add(row)
     db.flush()
@@ -46,3 +50,12 @@ def delete_expired_for_user(db: Session, discord_id: str, now: datetime) -> None
             UserSession.discord_id == discord_id, UserSession.expires_at <= now
         )
     )
+
+
+def delete_expired(db: Session, now: datetime) -> int:
+    result = cast(
+        CursorResult[Any],
+        db.execute(delete(UserSession).where(UserSession.expires_at <= now)),
+    )
+    db.commit()
+    return result.rowcount or 0

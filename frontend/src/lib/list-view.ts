@@ -9,6 +9,9 @@ export interface SortState {
 	dir: SortDirection;
 }
 
+/** Lists open sorted by status: Watching, Completed, Planned, Dropped. */
+export const DEFAULT_SORT: SortState = { key: 'status', dir: 'asc' };
+
 export interface EntryAccessors<T> {
 	status: (entry: T) => WatchStatus;
 	title: (entry: T) => string;
@@ -36,7 +39,8 @@ export function sortEntries<T>(entries: T[], sort: SortState | null, get: EntryA
 			// Ascending = Watching, Completed, Planned, Dropped (the WATCH_STATUSES order).
 			const byStatus =
 				WATCH_STATUSES.indexOf(get.status(a)) - WATCH_STATUSES.indexOf(get.status(b));
-			return sign * byStatus;
+			if (byStatus !== 0) return sign * byStatus;
+			return get.title(a).localeCompare(get.title(b), undefined, { sensitivity: 'base' });
 		}
 		const sa = get.score(a);
 		const sb = get.score(b);

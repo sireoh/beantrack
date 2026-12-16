@@ -4,5 +4,5 @@ variables:
     value: http://127.0.0.1:8000
     description: ""
   - name: cookie_value
-    value: sk9ifnOFiIlZJN964BbqCykjjyTBrT-P3DBg_0PUOGE
+    value: umtKtHeJnfjktFSHZxr5EY_IkUVeq9xPXy1CGV_vT0s
     description: ""

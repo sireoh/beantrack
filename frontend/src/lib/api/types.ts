@@ -47,6 +47,38 @@ export interface SearchResponse<T> {
 	results: T[];
 }
 
+// --- Discover (GET /api/discover/tv | /api/discover/movies) -----------------------
+
+/** A TMDB discover result; the same shape for TV and movies. */
+export interface DiscoverItem {
+	tmdb_id: number;
+	title: string;
+	/** first_air_date (TV) / release_date (movies), YYYY-MM-DD. */
+	date: string | null;
+	/** vote_average; null when nobody has voted. */
+	score: number | null;
+	poster_path: string | null;
+	genre_ids: number[];
+	/** Known once the title has been added from Discover; used to mark it as added. */
+	imdb: string | null;
+}
+
+export interface DiscoverPage {
+	type: MediaType;
+	page: number;
+	total_pages: number;
+	results: DiscoverItem[];
+}
+
+export interface DiscoverExternalIds {
+	imdb: string;
+}
+
+export interface DiscoverAddRequest {
+	tmdb_id: number;
+	status?: WatchStatus;
+}
+
 // --- TV list ---------------------------------------------------------------------
 
 export interface TvShow {
@@ -82,9 +114,8 @@ export interface TvList {
 }
 
 export interface TvAddRequest {
-	show: { imdb: string; tvmaze_id: number; title: string; image: string | null; score: number | null };
+	imdb: string;
 	status?: WatchStatus;
-	current_episode?: number;
 }
 
 /** PATCH /api/tvlist/{imdb}/progress: exactly one of `delta` / `set_to`. */
@@ -114,7 +145,7 @@ export interface MovieList {
 }
 
 export interface MovieAddRequest {
-	movie: { imdb: string; title: string; image: string | null };
+	imdb: string;
 	status?: WatchStatus;
 }
 
@@ -149,6 +180,7 @@ export interface ProfileImportResult {
 export interface Backup {
 	id: string; // B2 file id
 	name: string;
+	kind: 'manual' | 'daily';
 	size: number; // bytes
 	created_at: string;
 }

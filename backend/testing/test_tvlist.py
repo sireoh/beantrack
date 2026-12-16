@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -79,7 +81,7 @@ def test_update_progress_sets_and_clamps_metadata(alice: TestClient) -> None:
 
 
 def test_update_progress_applies_delta_and_clamps_to_zero(alice: TestClient) -> None:
-    alice.post("/api/tvlist/add", json=tv_add_payload(current_episode=1))
+    alice.post("/api/tvlist/add", json=tv_add_payload())
 
     response = alice.patch(
         "/api/tvlist/tt0903747/progress",
@@ -104,11 +106,15 @@ def test_update_progress_requires_exactly_one_operation_and_metadata(alice: Test
 
     both = alice.patch(
         "/api/tvlist/tt0903747/progress",
-        json={"set_to": 1, "delta": 1, "current_episode_metadata": tv_add_payload()["show"]},
+        json={
+            "set_to": 1,
+            "delta": 1,
+            "current_episode_metadata": {"id": 1, "season": 1, "number": 1, "title": "Pilot"},
+        },
     )
     neither = alice.patch(
         "/api/tvlist/tt0903747/progress",
-        json={"current_episode_metadata": tv_add_payload()["show"]},
+        json={"current_episode_metadata": {"id": 1, "season": 1, "number": 1, "title": "Pilot"}},
     )
     missing_metadata = alice.patch(
         "/api/tvlist/tt0903747/progress", json={"set_to": 1}
@@ -126,7 +132,7 @@ def test_get_missing_show_episodes_is_404(alice: TestClient) -> None:
 
 
 def test_get_tvlist_returns_added_shows(alice: TestClient) -> None:
-    alice.post("/api/tvlist/add", json=tv_add_payload(current_episode=1))
+    alice.post("/api/tvlist/add", json=tv_add_payload())
     alice.post("/api/tvlist/add", json=tv_add_payload("tt0306414", status="completed"))
 
     body = alice.get("/api/tvlist").json()
@@ -134,14 +140,24 @@ def test_get_tvlist_returns_added_shows(alice: TestClient) -> None:
     assert [e["show"]["title"] for e in body["entries"]] == ["Breaking Bad", "The Wire"]
     first, second = body["entries"]
     assert first["status"] == "planned"  # default
-    assert first["current_episode"] == 1
+    assert first["current_episode"] == 0
     assert second["status"] == "completed"
 
 
-def test_add_show_rejects_negative_episode_index(alice: TestClient) -> None:
-    response = alice.post("/api/tvlist/add", json=tv_add_payload(current_episode=-1))
-
-    assert response.status_code == 422
+def test_add_show_rejects_legacy_metadata_and_progress_fields(alice: TestClient) -> None:
+    assert (
+        alice.post(
+            "/api/tvlist/add",
+            json={"imdb": "tt0903747", "status": "planned", "title": "Forged"},
+        ).status_code
+        == 422
+    )
+    assert (
+        alice.post(
+            "/api/tvlist/add", json={"imdb": "tt0903747", "current_episode": 1}
+        ).status_code
+        == 422
+    )
 
 
 def test_add_same_show_twice_is_conflict(alice: TestClient) -> None:
@@ -169,27 +185,21 @@ def test_delete_missing_show_is_404(alice: TestClient) -> None:
     assert response.status_code == 404
 
 
-def test_add_show_uses_payload_without_upstream_lookup(alice: TestClient) -> None:
-    payload = tv_add_payload()
-    payload["show"]["imdb"] = "tt9999999"
+def test_add_show_must_resolve_from_current_search_snapshot(alice: TestClient) -> None:
+    response = alice.post("/api/tvlist/add", json=tv_add_payload("tt9999999"))
 
-    response = alice.post("/api/tvlist/add", json=payload)
-
-    assert response.status_code == 201
-    assert response.json()["show"]["imdb"] == "tt9999999"
+    assert response.status_code == 404
+    assert response.json()["detail"] == "SEARCH_RESULTS_EXPIRED"
 
 
 def test_add_show_validates_body(alice: TestClient) -> None:
-    invalid = tv_add_payload()
-    invalid["show"]["imdb"] = "breaking-bad"
+    invalid = {"imdb": "breaking-bad"}
     assert alice.post("/api/tvlist/add", json=invalid).status_code == 422
     assert (
         alice.post("/api/tvlist/add", json=tv_add_payload(status="binging")).status_code
         == 422
     )
-    assert (
-        alice.post("/api/tvlist/add", json={**tv_add_payload(), "extra": 1}).status_code == 422
-    )
+    assert alice.post("/api/tvlist/add", json={"imdb": "tt0903747", "extra": 1}).status_code == 422
 
 
 def test_show_data_is_fetched_once_and_shared(
@@ -199,7 +209,23 @@ def test_show_data_is_fetched_once_and_shared(
     bob.post("/api/tvlist/add", json=tv_add_payload())
 
     assert upstream.count("api.tvmaze.com", "/lookup/shows") == 0
+    assert upstream.count("api.tvmaze.com", "/shows/169") == 1
     assert db.scalar(select(func.count()).select_from(TvShow)) == 1
+
+
+def test_concurrent_first_add_fetches_episodes_once(
+    alice: TestClient, bob: TestClient, upstream: FakeUpstream
+) -> None:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda client: client.post("/api/tvlist/add", json=tv_add_payload()),
+                (alice, bob),
+            )
+        )
+
+    assert [response.status_code for response in responses] == [201, 201]
+    assert upstream.count("api.tvmaze.com", "/shows/169") == 1
 
 
 def test_add_show_fails_when_episode_fetch_fails(alice: TestClient, upstream: FakeUpstream) -> None:

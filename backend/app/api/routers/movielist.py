@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import CurrentUser, DbSession, Omdb
+from app.api.deps import CurrentSession, CurrentUser, DbSession, Omdb
+from app.core.errors import NotFoundError
+from app.repositories import search_results as search_results_repo
 from app.schemas.common import ImdbId, StatusUpdateRequest
-from app.schemas.movielist import MovieListAddRequest, MovieListEntryOut, MovieListOut
+from app.schemas.movielist import MovieData, MovieListAddRequest, MovieListEntryOut, MovieListOut
+from app.schemas.search import MediaType
 from app.services import lists as list_service
 
 router = APIRouter(prefix="/movielist", tags=["movielist"])
@@ -16,10 +19,26 @@ def get_movielist(user: CurrentUser, db: DbSession) -> MovieListOut:
 
 @router.post("/add", response_model=MovieListEntryOut, status_code=status.HTTP_201_CREATED)
 def add_to_movielist(
-    body: MovieListAddRequest, user: CurrentUser, db: DbSession, omdb: Omdb
+    body: MovieListAddRequest,
+    user: CurrentUser,
+    session: CurrentSession,
+    db: DbSession,
+    omdb: Omdb,
 ) -> MovieListEntryOut:
-    """Add a movie (by IMDb id) to the logged-in user's movie list."""
-    entry = list_service.add_movie(db, omdb=omdb, user=user, request=body)
+    """Add a movie found in the current login session's movie search results."""
+    result = search_results_repo.get_for_add(
+        db, session_id=session.session_id, media_type=MediaType.MOVIE, imdb=body.imdb
+    )
+    if result is None:
+        raise NotFoundError("SEARCH_RESULTS_EXPIRED")
+    entry = list_service.add_movie(
+        db,
+        omdb=omdb,
+        user=user,
+        imdb=body.imdb,
+        status=body.status,
+        search_data=MovieData(imdb=body.imdb, title=result.title, image=result.image),
+    )
     return MovieListEntryOut.model_validate(entry)
 
 

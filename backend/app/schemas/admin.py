@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from app.schemas.common import ORMModel, RequestModel
 
@@ -8,6 +9,7 @@ class BackupOut(ORMModel):
 
     id: str  # B2 file id, used by DELETE /api/admin/backups/{id}
     name: str
+    kind: Literal["manual", "daily"]
     size: int  # bytes (gzip-compressed)
     created_at: datetime
 

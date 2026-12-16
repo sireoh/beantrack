@@ -11,13 +11,14 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routers import admin, auth, movielist, search, tvlist
+from app.api.routers import admin, auth, discover, movielist, search, tvlist
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.session import build_engine, build_sessionmaker
 from app.services.daily_backup import start_scheduler
+from app.services.session_cleanup import start_scheduler as start_session_cleanup
 
-USER_AGENT = "BeanTrack/0.2"
+USER_AGENT = "BeanTrack/0.3"
 
 
 async def _app_error_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -38,13 +39,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         scheduler = start_scheduler(http, settings)
+        session_cleanup = start_session_cleanup(build_sessionmaker(engine))
         yield
+        session_cleanup.stop()
         if scheduler:
             scheduler.stop()
         http.close()
         engine.dispose()
 
-    app = FastAPI(title="BeanTrack API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="BeanTrack API", version="0.3.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = build_sessionmaker(engine)
@@ -69,6 +72,7 @@ def create_app(
     api.include_router(tvlist.router)
     api.include_router(movielist.router)
     api.include_router(search.router)
+    api.include_router(discover.router)
     api.include_router(admin.router)
     app.include_router(api, prefix="/api")
     return app

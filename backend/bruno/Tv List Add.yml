@@ -13,13 +13,7 @@ http:
     type: json
     data: |-
       {
-        "show": {
-            "imdb": "tt10986410",
-            "tvmaze_id": 44458,
-            "title": "Ted Lasso",
-            "image": "https://static.tvmaze.com/uploads/images/original_untouched/634/1585930.jpg",
-            "score": 8.1
-          },
+        "imdb": "tt10986410",
         "status": "watching"
       }
 

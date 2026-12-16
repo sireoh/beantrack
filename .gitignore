@@ -31,3 +31,4 @@ Thumbs.db
 node_modules/
 frontend/.svelte-kit/
 frontend/build/
+get_version.ps1

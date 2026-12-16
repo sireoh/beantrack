@@ -1,12 +1,12 @@
 [project]
 name = "beantrack-backend"
-version = "0.2.0"
+version = "0.3.0"
 description = "BeanTrack API: a TV show and movie tracker"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
-    "sqlalchemy>=2.0.36",
+    "sqlalchemy<2.1",
     "alembic>=1.14",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",

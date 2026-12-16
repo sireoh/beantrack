@@ -27,5 +27,5 @@ class MovieListOut(ORMModel):
 
 
 class MovieListAddRequest(RequestModel):
-    movie: MovieData
+    imdb: ImdbId
     status: WatchStatus = WatchStatus.PLANNED

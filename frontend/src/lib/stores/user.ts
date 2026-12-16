@@ -2,6 +2,8 @@ import { get, writable } from 'svelte/store';
 import { api, ApiError, setUnauthorizedHandler } from '$lib/api/client';
 import type { ThemeName, User } from '$lib/api/types';
 import { resetLists } from './lists';
+import { resetDiscoverStores } from './discover';
+import { resetSearchResults } from './search';
 import { applyTheme } from './theme';
 import { showError } from './toasts';
 
@@ -11,12 +13,14 @@ export const user = writable<User | null>(null);
 /** False until the first `/api/auth/me` check finishes (avoids flashing the landing page). */
 export const userLoaded = writable(false);
 
-function clearSession(): void {
+export function resetUserStores(): void {
 	user.set(null);
 	resetLists();
+	resetSearchResults();
+	resetDiscoverStores();
 }
 
-setUnauthorizedHandler(clearSession);
+setUnauthorizedHandler(resetUserStores);
 
 export async function loadUser(): Promise<void> {
 	try {
@@ -49,6 +53,6 @@ export async function logout(): Promise<void> {
 	} catch (error) {
 		showError(error);
 	} finally {
-		clearSession();
+		resetUserStores();
 	}
 }

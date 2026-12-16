@@ -42,24 +42,16 @@ export async function addSearchResult(index: number): Promise<void> {
 	if (results.type === 'tv') {
 		const card = results.items[index];
 		if (!card?.imdb) return;
-		const entry = await api.addTv({
-			show: {
-				imdb: card.imdb,
-				tvmaze_id: card.tvmaze_id,
-				title: card.title,
-				image: card.image,
-				score: card.score
-			},
-			status
-		});
+		const entry = await api.addTv({ imdb: card.imdb, status });
 		addTvEntry(entry);
 	} else {
 		const card = results.items[index];
 		if (!card) return;
-		const entry = await api.addMovie({
-			movie: { imdb: card.imdb, title: card.title, image: card.image },
-			status
-		});
+		const entry = await api.addMovie({ imdb: card.imdb, status });
 		addMovieEntry(entry);
 	}
+}
+
+export function resetSearchResults(): void {
+	searchResults.set(null);
 }

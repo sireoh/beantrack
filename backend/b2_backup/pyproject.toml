@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "b2-sqlite-backup"
+version = "0.1.0"
+description = "Reusable Backblaze B2 and SQLite backup module"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28"]
+
+[tool.setuptools]
+packages = ["b2_backup"]
+package-dir = { b2_backup = "." }

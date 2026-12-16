@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.services import daily_backup
-from app.services.backups import BACKUP_PREFIX
+from app.services.backups import DAILY_BACKUP_PREFIX
 from testing.fakes import FakeUpstream
 
 
@@ -73,7 +73,7 @@ def test_run_once_uploads_a_daily_snapshot(
 
     names = list(upstream.b2_files)
     assert len(names) == 1
-    assert names[0].startswith(BACKUP_PREFIX) and names[0].endswith("-daily.db.gz")
+    assert names[0].startswith(DAILY_BACKUP_PREFIX) and names[0].endswith("-daily.db.gz")
 
 
 def test_run_once_keeps_only_the_newest_daily_backups(

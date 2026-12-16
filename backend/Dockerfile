@@ -15,6 +15,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 WORKDIR /src
 COPY pyproject.toml ./
 COPY app ./app
+COPY b2_backup ./b2_backup
 RUN pip install .
 
 # --- Runtime -----------------------------------------------------------------------

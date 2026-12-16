@@ -132,7 +132,7 @@ Fill in `.env` (set `COOKIE_SECURE=false` for plain-http local dev), then create
 and start the server:
 
 ```bash
-uv run alembic upgrade head
+uv run python -m alembic upgrade head
 ```
 
 ```bash
@@ -175,6 +175,10 @@ the Alembic migration produces exactly the schema the models describe.
 Type-check with `uv run mypy`.
 
 ## Backups (Backblaze B2)
+
+The reusable B2/SQLite backup module is in [`b2_backup/`](./b2_backup/), with a standalone
+[setup guide](./b2_backup/README.md). BeanTrack uses that same package for its manual and
+scheduled backups.
 
 In B2, create a **private** bucket and an application key restricted to it, and put the key id,
 key and bucket name into `.env` (`B2_KEY_ID`, `B2_APPLICATION_KEY`, `B2_BUCKET_NAME`). Leave them

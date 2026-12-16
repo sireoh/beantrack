@@ -80,7 +80,7 @@ def test_restore_brings_back_the_snapshot_and_keeps_a_safety_copy(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["restored"]["name"] == backup
-    assert body["safety_backup"]["name"].endswith("-pre-restore.db.gz")
+    assert body["safety_backup"]["name"].endswith("-pre-restore-manual.db.gz")
     assert body["safety_backup"]["name"] in upstream.b2_files
     entries = alice.get("/api/movielist").json()["entries"]
     assert [e["movie"]["imdb"] for e in entries] == ["tt0133093"]
